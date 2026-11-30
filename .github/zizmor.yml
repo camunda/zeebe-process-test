@@ -4,6 +4,7 @@ rules:
       policies:
         actions/*: ref-pin
         github/*: ref-pin
+        slackapi/*: ref-pin
         camunda/infra-global-github-actions/*: hash-pin
         "*": hash-pin
     ignore: []

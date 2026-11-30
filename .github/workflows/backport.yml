@@ -26,7 +26,7 @@ jobs:
           # Token for git actions, e.g. git push, needed to be able to e.g. update workflow files
           token: ${{ secrets.BACKPORT_ACTION_PAT }}
       - name: Create backport PRs
-        uses: korthout/backport-action@v4
+        uses: korthout/backport-action@42c9c2aa6519526a6fcfa05ce29e4a8b1520905b # v4
         with:
           github_token: ${{ secrets.BACKPORT_ACTION_PAT }}
 
