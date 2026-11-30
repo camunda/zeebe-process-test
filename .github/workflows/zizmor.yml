@@ -1,0 +1,23 @@
+name: zizmor
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  zizmor:
+    name: zizmor
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Run zizmor
+        run: |
+          pipx install 'zizmor==1.24.1'
+          zizmor --config .github/zizmor.yml --format=github .

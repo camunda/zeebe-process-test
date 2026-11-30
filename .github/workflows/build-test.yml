@@ -197,24 +197,6 @@ jobs:
           path: "**/target/surefire-reports/"
           retention-days: 7
 
-  zizmor:
-    permissions:
-      contents: read
-    name: zizmor
-    timeout-minutes: 5
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Run zizmor
-        run: |
-          pipx install 'zizmor==1.24.1'
-          zizmor --config .github/zizmor.yml --format=github .
-
   test-summary:
     # Check all tests, including the unit test matrix.
     # New test jobs must be added to the `needs` lists!
