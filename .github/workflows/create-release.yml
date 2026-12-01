@@ -128,14 +128,38 @@ jobs:
           git config --global user.email "github-actions[release]"
           git config --global user.name "github-actions[release]@users.noreply.github.com"
 
+      # Maven loads the pom before it can edit it, and loading imports zeebe-bom at the version
+      # pinned by the previous release. That version is not necessarily on Maven Central, so Maven
+      # needs to authenticate against Artifactory (same credentials as deploy-artifact.yml).
+      - name: Import Artifactory credentials
+        id: artifactory-secrets
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc  # v4.0.0
+        with:
+          url: ${{ secrets.VAULT_ADDR }}
+          method: jwt
+          role: ${{ secrets.VAULT_JWT_ROLE }}
+          path: ${{ secrets.VAULT_JWT_PATH }}
+          jwtGithubAudience: ${{ secrets.VAULT_JWT_AUDIENCE }}
+          exportEnv: false # only the Maven step below needs the credentials
+          secrets: |
+            secret/data/products/zeebe/ci/zeebe-process-test ARTIFACTS_USR;
+            secret/data/products/zeebe/ci/zeebe-process-test ARTIFACTS_PSW;
+
       - name: Set up Java environment
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
           cache: maven
+          # Must match the repository id declared in the root pom (<nexus.release.repository.id>-release)
+          server-id: camunda-nexus-release
+          server-username: ARTIFACTS_USR
+          server-password: ARTIFACTS_PSW
 
       - name: Update Zeebe version
+        env:
+          ARTIFACTS_USR: ${{ steps.artifactory-secrets.outputs.ARTIFACTS_USR }}
+          ARTIFACTS_PSW: ${{ steps.artifactory-secrets.outputs.ARTIFACTS_PSW }}
         run: |
           mvn -B versions:set-property -DgenerateBackupPoms=false -Dproperty=dependency.zeebe.version -DnewVersion="${RELEASE_VERSION}"
           git commit -am "ci: update Zeebe version to ${RELEASE_VERSION}"
