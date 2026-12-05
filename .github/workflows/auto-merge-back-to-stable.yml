@@ -233,7 +233,7 @@ jobs:
       - name: Monitor merge queue status
         id: monitor_merge
         if: steps.wait_checks.outcome != 'failure'
-        uses: camunda/infra-global-github-actions/ensure-pr-passes-merge-queue@50d6a648396f9cf5af51212986d9baa83f8c0129 # ensure-pr-passes-merge-queue-1.0.0
+        uses: camunda/infra-global-github-actions/ensure-pr-passes-merge-queue@9547751e1748d096c559639f012fd6c20315e8ab # ensure-pr-passes-merge-queue-1.0.1
         with:
           pr-number: ${{ github.event.pull_request.number }}
           timeout-minutes: ${{ env.MERGE_QUEUE_TIMEOUT_MINUTES }}
