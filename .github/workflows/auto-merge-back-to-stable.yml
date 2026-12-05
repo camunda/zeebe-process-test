@@ -182,7 +182,7 @@ jobs:
           fi
       - name: Wait for required checks
         id: wait_checks
-        uses: camunda/infra-global-github-actions/wait-for-required-checks@50d6a648396f9cf5af51212986d9baa83f8c0129 # wait-for-required-checks-1.0.0
+        uses: camunda/infra-global-github-actions/wait-for-required-checks@9547751e1748d096c559639f012fd6c20315e8ab # wait-for-required-checks-1.0.1
         with:
           repository_owner: ${{ github.event.repository.owner.login }}
           repository_name: ${{ github.event.repository.name }}
