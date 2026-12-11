@@ -32,9 +32,9 @@ jobs:
         uses: camunda/infra-global-github-actions/generate-github-app-token-from-vault-secrets@6644ac7ceab8e1b32359cc25a5161c46156fc319 # generate-github-app-token-from-vault-secrets-1.3.0
         with:
           github-app-id-vault-key: MONOREPO_DEVOPS_AUTOMATION_APP_ID
-          github-app-id-vault-path: secret/data/products/camunda/ci/camunda
+          github-app-id-vault-path: secret/data/products/camunda/ci/monorepo-devops-automation
           github-app-private-key-vault-key: MONOREPO_DEVOPS_AUTOMATION_APP_PRIVATE_KEY
-          github-app-private-key-vault-path: secret/data/products/camunda/ci/camunda
+          github-app-private-key-vault-path: secret/data/products/camunda/ci/monorepo-devops-automation
           vault-auth-method: jwt
           vault-auth-jwt-role: ${{ secrets.VAULT_JWT_ROLE }}
           vault-auth-jwt-path: ${{ secrets.VAULT_JWT_PATH }}
