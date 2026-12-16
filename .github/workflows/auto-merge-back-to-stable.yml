@@ -13,31 +13,33 @@ on:
       - 'stable/**'
 
 jobs:
-  auto-merge:
-    # Only run for PRs from release branches created by release automation
-    if: startsWith(github.head_ref, 'release-') && github.actor == 'camundait'
-    name: Auto-merge release to stable
+  # Split into three jobs so that only the approve job holds a GITHUB_TOKEN that can
+  # approve pull requests, and that job runs no code from the PR head.
+  validate:
+    # Only run for PRs from release branches created by the monorepo release process,
+    # which opens them as the monorepo-release GitHub App
+    if: startsWith(github.head_ref, 'release-') && github.event.pull_request.user.login == 'monorepo-release[bot]'
+    name: Validate release merge-back
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
+      pull-requests: read
       checks: read
-      id-token: write  # mint GitHub OIDC token for Vault JWT auth
     defaults:
       run:
         shell: bash
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       DRY_RUN: ${{ vars.AUTO_MERGE_DRY_RUN || 'false' }}
-      MERGE_QUEUE_TIMEOUT_MINUTES: ${{ vars.MERGE_QUEUE_TIMEOUT_MINUTES || '60' }}
-    
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.ref }}
+          persist-credentials: false
       
       - name: Validate branch matching
         id: validate_branches
@@ -60,6 +62,8 @@ jobs:
       
       - name: Check for merge conflicts
         id: check_conflicts
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           MAX_RETRIES=5
           RETRY_DELAY=10
@@ -67,7 +71,7 @@ jobs:
           for i in $(seq 1 "$MAX_RETRIES"); do
             echo "Checking mergeability (attempt $i/$MAX_RETRIES)..."
             # GitHub API provides mergeable status
-            MERGEABLE=$(gh pr view ${{ github.event.pull_request.number }} --json mergeable --jq '.mergeable')
+            MERGEABLE=$(gh pr view "$PR_NUMBER" --json mergeable --jq '.mergeable')
             
             if [ "$MERGEABLE" = "MERGEABLE" ]; then
              echo "✅ PR is mergeable!"
@@ -95,12 +99,14 @@ jobs:
       
       - name: Validate changes are version bumps only
         id: validate_changes
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
           # Use glob pattern to capture all pom.xml files at any depth
-          POM_DIFF=$(git diff origin/${{ github.base_ref }}...HEAD -- ':(glob)**/pom.xml')
+          POM_DIFF=$(git diff "origin/$BASE_REF...HEAD" -- ':(glob)**/pom.xml')
           
           # Check only pom.xml files changed
-          CHANGED_FILES=$(git diff --name-only origin/${{ github.base_ref }}...HEAD)
+          CHANGED_FILES=$(git diff --name-only "origin/$BASE_REF...HEAD")
           if echo "$CHANGED_FILES" | grep -E -v 'pom\.xml$' | grep -q .; then
             echo "❌ Non-pom.xml files changed. Only version bumps allowed."
             exit 1
@@ -189,8 +195,65 @@ jobs:
           base_branch: ${{ github.base_ref }}
           head_sha: ${{ github.event.pull_request.head.sha }}
 
+      - name: Dry run summary
+        if: always() && env.DRY_RUN == 'true'
+        run: |
+          echo "🔍 ========================================"
+          echo "🔍 DRY RUN MODE - No actions were executed"
+          echo "🔍 ========================================"
+          echo "🔍 Validation results:"
+          echo "  - Branch matching: ${{ steps.validate_branches.outcome }}"
+          echo "  - Merge conflicts: ${{ steps.check_conflicts.outcome }}"
+          echo "  - Version bump validation: ${{ steps.validate_changes.outcome }}"
+          echo "  - Required checks: ${{ steps.wait_checks.outcome }}"
+          echo "🔍 To enable actual execution, set repository variable AUTO_MERGE_DRY_RUN to 'false'"
+          echo "🔍 ========================================"
+
+  approve:
+    needs: validate
+    name: Approve release merge-back
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write # approve the PR as github-actions[bot]
+    steps:
+      - name: Approve PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRY_RUN: ${{ vars.AUTO_MERGE_DRY_RUN || 'false' }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "🔍 [DRY RUN] Would approve PR #$PR_NUMBER"
+          else
+            echo "✅ Approving PR..."
+            # Approve with the job's GITHUB_TOKEN (github-actions[bot]), not the app token:
+            # the monorepo-release app authored this PR and GitHub rejects self-approval.
+            gh pr review "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --approve --body "Auto-approved: Version bump changes validated successfully."
+          fi
+
+  auto-merge:
+    needs: [validate, approve]
+    # Also runs when validation failed, to report the result to the release process
+    if: always() && needs.validate.result != 'skipped'
+    name: Auto-merge release to stable
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      id-token: write  # mint GitHub OIDC token for Vault JWT auth
+      contents: read
+      pull-requests: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      DRY_RUN: ${{ vars.AUTO_MERGE_DRY_RUN || 'false' }}
+      MERGE_QUEUE_TIMEOUT_MINUTES: ${{ vars.MERGE_QUEUE_TIMEOUT_MINUTES || '60' }}
+
+    steps:
       - name: Generate GitHub token
         id: github-token
+        if: needs.approve.result == 'success' && env.DRY_RUN != 'true'
         uses: camunda/infra-global-github-actions/generate-github-app-token-from-vault-secrets@67d00e9260887361a31f6446252fffbecae4a02e  # generate-github-app-token-from-vault-secrets-1.1.1
         with:
           github-app-id-vault-key: MONOREPO_RELEASE_APP_ID
@@ -203,36 +266,25 @@ jobs:
           vault-auth-jwt-audience: ${{ secrets.VAULT_JWT_AUDIENCE }}
           vault-url: ${{ secrets.VAULT_ADDR }}     
       
-      - name: Approve PR
-        # Proceed when checks pass OR when no required checks configured (skipped outcome)
-        if: steps.wait_checks.outcome != 'failure'
-        run: |
-          if [ "$DRY_RUN" = "true" ]; then
-            echo "🔍 [DRY RUN] Would approve PR #${{ github.event.pull_request.number }}"
-          else
-            echo "✅ Approving PR..."
-            # Override GH_TOKEN with GitHub App installation token.
-            GH_TOKEN="${{ steps.github-token.outputs.token }}" gh pr review ${{ github.event.pull_request.number }} --approve --body "Auto-approved: Version bump changes validated successfully."
-          fi
-         
       - name: Enable auto-merge (for merge queue)
-        # Proceed when checks pass OR when no required checks configured (skipped outcome)
-        if: steps.wait_checks.outcome != 'failure'
+        if: needs.approve.result == 'success'
+        env:
+          APP_TOKEN: ${{ steps.github-token.outputs.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           if [ "$DRY_RUN" = "true" ]; then
-            echo "🔍 [DRY RUN] Would enable auto-merge for PR #${{ github.event.pull_request.number }}"
+            echo "🔍 [DRY RUN] Would enable auto-merge for PR #$PR_NUMBER"
             echo "🔍 [DRY RUN] Would use generated GitHub App token to trigger merge queue workflows"
           else
             echo "🔀 Enabling auto-merge for merge queue..."
-            # Override GH_TOKEN with GitHub App installation token.
-            # Default GITHUB_TOKEN cannot trigger downstream workflows by design.
-            GH_TOKEN="${{ steps.github-token.outputs.token }}" gh pr merge ${{ github.event.pull_request.number }} --auto --squash
+            # GitHub App installation token: the default GITHUB_TOKEN cannot trigger downstream workflows by design.
+            GH_TOKEN="$APP_TOKEN" gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --auto --squash
             echo "✅ Auto-merge enabled - PR will enter merge queue"
           fi
-      
+
       - name: Monitor merge queue status
         id: monitor_merge
-        if: steps.wait_checks.outcome != 'failure'
+        if: needs.approve.result == 'success' && env.DRY_RUN != 'true'
         uses: camunda/infra-global-github-actions/ensure-pr-passes-merge-queue@50d6a648396f9cf5af51212986d9baa83f8c0129 # ensure-pr-passes-merge-queue-1.0.0
         with:
           pr-number: ${{ github.event.pull_request.number }}
@@ -272,18 +324,3 @@ jobs:
               "pr_url": "${{ github.event.pull_request.html_url }}",
               "workflow_run_url": "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
             }
-      
-      - name: Dry run summary
-        if: always() && env.DRY_RUN == 'true'
-        run: |
-          echo "🔍 ========================================"
-          echo "🔍 DRY RUN MODE - No actions were executed"
-          echo "🔍 ========================================"
-          echo "🔍 Validation results:"
-          echo "  - Branch matching: ${{ steps.validate_branches.outcome }}"
-          echo "  - Merge conflicts: ${{ steps.check_conflicts.outcome }}"
-          echo "  - Version bump validation: ${{ steps.validate_changes.outcome }}"
-          echo "  - Required checks: ${{ steps.wait_checks.outcome }}"
-          echo "🔍 To enable actual execution, set repository variable AUTO_MERGE_DRY_RUN to 'false'"
-          echo "🔍 ========================================"
-      
