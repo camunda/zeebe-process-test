@@ -218,6 +218,19 @@ jobs:
           prerelease: ${{ steps.pre-release.outputs.result }}
           makeLatest: ${{ inputs.isLatest }}
           token: ${{ steps.github-token.outputs.token }}
+
+      # A dry run publishes no GitHub release, so nothing else triggers deploy-artifact.yml, and the
+      # release process would wait for its result. Its workflow_dispatch trigger is always a dry run.
+      - name: Start deploy dry run
+        if: ${{ inputs.dryRun }}
+        env:
+          GH_TOKEN: ${{ steps.github-token.outputs.token }}
+        run: |
+          gh workflow run deploy-artifact.yml \
+            --repo "${GITHUB_REPOSITORY}" \
+            --ref "${RELEASE_BRANCH}" \
+            -f releaseVersion="${RELEASE_VERSION}"
+
   notify:
     name: Send notifications
     runs-on: ubuntu-latest
